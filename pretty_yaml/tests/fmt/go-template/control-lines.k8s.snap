@@ -1,0 +1,28 @@
+---
+source: pretty_yaml/tests/fmt.rs
+---
+{{- if .Values.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+spec:
+  {{- if .Values.replicas }}
+  replicas: {{ .Values.replicas }}
+  {{- else }}
+  replicas: 1
+  {{- end }}
+  containers:
+  {{- range .Values.containers }}
+  {{- if .enabled }}
+  - name: {{ .name | quote }}
+    image: "{{ .repo }}:{{ .tag }}"
+  {{- end }}
+  {{- end }}
+{{- end }}
+
+---
+{{/* second document */}}
+{{ $name := .Values.name }}
+kind: ConfigMap
+data:
+  name: {{ $name }}
+{{- end }}{{ end }}

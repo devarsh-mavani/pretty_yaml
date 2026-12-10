@@ -57,7 +57,21 @@ impl SyncPluginHandler<FormatOptions> for PrettyYamlPluginHandler {
         _: impl FnMut(SyncHostFormatRequest) -> FormatResult,
     ) -> FormatResult {
         let text = std::str::from_utf8(&request.file_bytes)?;
-        match format_text(text, request.config) {
+        // helmfile and helm templates, e.g. `values.yaml.gotmpl`
+        let is_go_template = request
+            .file_path
+            .extension()
+            .is_some_and(|extension| extension == "gotmpl");
+        let options;
+        let config = if is_go_template && !request.config.language.go_template {
+            let mut config = request.config.clone();
+            config.language.go_template = true;
+            options = config;
+            &options
+        } else {
+            request.config
+        };
+        match format_text(text, config) {
             // the host doesn't need the text back when it's already formatted
             Ok(code) if is_same_text(&code, text) => Ok(None),
             Ok(code) => Ok(Some(code.into_bytes())),

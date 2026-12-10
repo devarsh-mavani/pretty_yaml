@@ -37,11 +37,13 @@ use winnow::{
     },
     error::{ContextError, ModalResult, StrContext, StrContextValue},
     stream::Stateful,
+    stream::Stream as _,
     token::{any, none_of, one_of, take_till, take_while},
 };
 
 pub mod ast;
 mod error;
+mod go_template;
 mod indent;
 mod set_state;
 mod verify_state;
@@ -264,6 +266,29 @@ fn anchor_name(input: &mut Input) -> GreenResult {
 }
 
 fn double_qouted_scalar(input: &mut Input) -> GreenResult {
+    if input.state.go_template {
+        return trace(
+            "double_qouted_scalar",
+            (
+                '"',
+                cut_err((
+                    repeat::<_, _, (), _, _>(
+                        0..,
+                        alt((
+                            template_action,
+                            ('\\', any).void(),
+                            none_of(['\\', '"']).void(),
+                        )),
+                    ),
+                    '"',
+                )),
+            )
+                .take()
+                .context(StrContext::Expected(StrContextValue::CharLiteral('"'))),
+        )
+        .parse_next(input)
+        .map(|text| tok(DOUBLE_QUOTED_SCALAR, text));
+    }
     trace(
         "double_qouted_scalar",
         (
@@ -396,13 +421,19 @@ fn plain_scalar_chars(input: &mut Input) -> ModalResult<()> {
         input.state.bf_ctx,
         BlockFlowCtx::FlowIn | BlockFlowCtx::FlowKey
     );
+    let go_template = input.state.go_template;
     repeat(
         0..,
         alt((
+            template_action,
             take_till(1.., move |c: char| {
-                c.is_ascii_whitespace() || c == ':' || safe_in && is_flow_indicator(c)
+                c.is_ascii_whitespace()
+                    || c == ':'
+                    || safe_in && is_flow_indicator(c)
+                    || go_template && c == '{'
             })
             .void(),
+            terminated('{', peek(not('{'))).void(),
             terminated(
                 ':'.void(),
                 peek(none_of(move |c: char| {
@@ -633,7 +664,7 @@ fn flow_content(input: &mut Input) -> GreenResult {
             '"' => double_qouted_scalar,
             '\'' => single_qouted_scalar,
             '[' => flow_sequence,
-            '{' => flow_map,
+            '{' => alt((template_scalar, flow_map)),
             _ => plain_scalar,
         },
     )
@@ -1205,7 +1236,37 @@ fn root(input: &mut Input) -> ModalResult<SyntaxNode> {
         })
 }
 
+/// Parse a single Go template action (`{{ ... }}`) verbatim.
+fn template_action(input: &mut Input) -> ModalResult<()> {
+    match go_template::action_len(input.input).filter(|_| input.state.go_template) {
+        Some(len) => {
+            input.next_slice(len);
+            Ok(())
+        }
+        None => fail.parse_next(input),
+    }
+}
+/// Parse a line made only of Go template control actions, which is treated like a comment.
+fn template_control_line(input: &mut Input) -> GreenResult {
+    match go_template::control_line_len(input.input).filter(|_| input.state.go_template) {
+        Some(len) => Ok(tok(COMMENT, input.next_slice(len))),
+        None => fail.parse_next(input),
+    }
+}
+/// Parse a plain scalar that starts with a Go template action.
+fn template_scalar(input: &mut Input) -> GreenResult {
+    trace(
+        "template_scalar",
+        (template_action, plain_scalar_chars).take(),
+    )
+    .parse_next(input)
+    .map(|text| tok(PLAIN_SCALAR, text))
+}
+
 fn comment(input: &mut Input) -> GreenResult {
+    if input.input.starts_with('{') {
+        return template_control_line(input);
+    }
     ('#', till_line_ending)
         .take()
         .parse_next(input)
@@ -1239,6 +1300,7 @@ fn cmt_or_ws(input: &mut Input) -> GreenResult {
         dispatch! {peek(any);
             ' ' | '\n' | '\t' | '\r' => ws,
             '#' => comment,
+            '{' => comment,
             _ => fail,
         },
     )
@@ -1259,6 +1321,7 @@ fn stateless_cmt_or_ws(input: &mut Input) -> GreenResult {
         dispatch! {peek(any);
             ' ' | '\n' | '\t' | '\r' => multispace1.map(|text| tok(WHITESPACE, text)),
             '#' => comment,
+            '{' => comment,
             _ => fail,
         },
     )
@@ -1286,8 +1349,23 @@ fn stateless_separate(input: &mut Input) -> ModalResult<Vec<GreenElement>> {
     }
 }
 
+/// Options for [`parse_with_options`].
+#[derive(Clone, Debug, Default)]
+pub struct ParseOptions {
+    /// Recognize Go template actions (`{{ ... }}`), as used by Helm and helmfile.
+    ///
+    /// Lines made only of control actions (`{{- if ... }}`, `{{ end }}`) are parsed like comments,
+    /// other actions are parsed as parts of scalars. Action text is kept verbatim.
+    pub go_template: bool,
+}
+
 /// Parse the given YAML code into CST.
 pub fn parse(code: &str) -> Result<SyntaxNode, SyntaxError> {
+    parse_with_options(code, &ParseOptions::default())
+}
+
+/// Parse the given YAML code into CST with options.
+pub fn parse_with_options(code: &str, options: &ParseOptions) -> Result<SyntaxNode, SyntaxError> {
     let code = code.trim_start_matches('\u{feff}');
     let base_indent = detect_base_indent(code).unwrap_or_default();
     let input = Stateful {
@@ -1300,6 +1378,7 @@ pub fn parse(code: &str) -> Result<SyntaxNode, SyntaxError> {
             bf_ctx: BlockFlowCtx::BlockIn,
             document_top: true,
             prev_document_finished: true,
+            go_template: options.go_template,
         },
     };
     root.parse(input).map_err(SyntaxError::from)
@@ -1358,6 +1437,8 @@ struct State {
     bf_ctx: BlockFlowCtx,
     document_top: bool,
     prev_document_finished: bool,
+    // Whether Go template actions (`{{ ... }}`) are recognized.
+    go_template: bool,
 }
 
 #[derive(Clone, Debug)]

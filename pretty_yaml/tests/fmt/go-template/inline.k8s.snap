@@ -1,0 +1,16 @@
+---
+source: pretty_yaml/tests/fmt.rs
+---
+enabled: {{ if .Values.a }}true{{ else }}false{{ end }}
+image: repo/app:{{ .Values.tag }}
+host: {{ .Values.name }}.example.com
+auth: "Basic {{ printf "%s:%s" .Values.user .Values.password | b64enc }}"
+raw: "{{ printf `%s` .Values.a }}"
+args: [{{ .Values.a | quote }}, "b"]
+values: {{ .Values.list | toJson }}
+script: |
+  echo {{ .Values.x }}
+label: {{ $name }} # trailing comment
+{{ .Values.key }}: value
+resources:
+  {{- toYaml .Values.resources | nindent 4 }}

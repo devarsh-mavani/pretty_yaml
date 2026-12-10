@@ -72,3 +72,28 @@ fn build_settings(path: &Path) -> Settings {
     settings.remove_info();
     settings
 }
+
+#[test]
+fn go_template_keeps_plain_yaml() {
+    glob!("fmt/**/*.yaml", |path| {
+        let input = fs::read_to_string(path).unwrap();
+        if input.contains("{{") {
+            return;
+        }
+        let options = FormatOptions::default();
+        let mut go_template_options = FormatOptions::default();
+        go_template_options.language.go_template = true;
+        let Ok(output) = format_text(&input, &options) else {
+            return;
+        };
+        let go_template_output = format_text(&input, &go_template_options)
+            .map_err(|err| format!("failed to format '{}': {:?}", path.display(), err))
+            .unwrap();
+        similar_asserts::assert_eq!(
+            output,
+            go_template_output,
+            "'{}' formats differently with `goTemplate`",
+            path.display()
+        );
+    });
+}
