@@ -1,0 +1,6 @@
+[default]
+goTemplate = true
+
+[k8s]
+goTemplate = true
+indentBlockSequenceInMap = false

@@ -13,7 +13,12 @@ mod printer;
 
 /// Format the given source input.
 pub fn format_text(input: &str, options: &FormatOptions) -> Result<String, SyntaxError> {
-    let syntax = yaml_parser::parse(input)?;
+    let syntax = yaml_parser::parse_with_options(
+        input,
+        &yaml_parser::ParseOptions {
+            go_template: options.language.go_template,
+        },
+    )?;
     let root = Root::cast(syntax).expect("expected root node");
     Ok(print_tree(&root, options))
 }

@@ -1,0 +1,17 @@
+# helmfile values file
+config:
+    exporters:
+        otlp:
+            endpoint: "collector.svc.cluster.local:4317"
+            headers:
+                Authorization: "Basic {{ printf "%s:%s" .Values.user .Values.token | b64enc }}"
+    service:
+        pipelines:
+            logs:
+                receivers: [ filelog ]
+                processors: [ memory_limiter, batch ]
+extraEnv:
+    - name: SMTP_HOST
+      value: {{ .Values.smtp.HOST | quote }}
+    - name: SMTP_PORT
+      value: {{ .Values.smtp.PORT | quote }}

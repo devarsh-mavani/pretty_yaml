@@ -1193,7 +1193,8 @@ fn format_trivias(
 
 fn format_comment(token: &SyntaxToken, ctx: &Ctx) -> Doc<'static> {
     let text = token.text().trim_end();
-    if ctx.options.format_comments {
+    // lines of Go template control actions are parsed as comments, keep them verbatim
+    if ctx.options.format_comments && !text.starts_with("{{") {
         let content = text.strip_prefix('#').expect("comment must start with '#'");
         if content.is_empty() || content.starts_with([' ', '\t']) {
             Doc::text(text.to_string())

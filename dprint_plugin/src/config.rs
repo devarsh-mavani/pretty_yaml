@@ -133,6 +133,7 @@ pub(crate) fn resolve_config(
                 "pretty-yaml-ignore".into(),
                 &mut diagnostics,
             ),
+            go_template: get_value(&mut config, "goTemplate", false, &mut diagnostics),
         },
     };
 
